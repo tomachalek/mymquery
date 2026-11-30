@@ -32,6 +32,22 @@ Options can be set by flags (`mymquery -h`) or by variables in env files:
 A later file overrides an earlier one, real environment variables override the files.
 Files containing secrets should be readable only by you (`chmod 600`).
 
+A system-wide file with shared keys (e.g. valid in an internal network only) can be
+limited to a group instead. Declare the intent in the file and set the permissions
+accordingly; mymquery then warns only if the file is readable by all users or
+belongs to another group. The group may come from LDAP (it is resolved via `getent`),
+or a numeric gid can be used:
+
+```sh
+echo 'SHARED_WITH_GROUP=cnk' >> /etc/xdg/mymquery/env
+chown root:cnk /etc/xdg/mymquery/env
+chmod 640 /etc/xdg/mymquery/env
+```
+
+Any env file writable by other users (or owned by a user other than you or root)
+is reported too, as its settings (e.g. `API_URL`) could redirect your requests
+and tokens.
+
 | Variable | Meaning |
 |---|---|
 | `MQUERY_API_URL` (`API_URL`) | MQuery API URL (default `http://localhost:8989`) |

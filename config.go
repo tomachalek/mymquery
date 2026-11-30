@@ -2,11 +2,17 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // configured application files (XDG Base Directory Specification)
@@ -18,6 +24,11 @@ const (
 
 // secretConfigKeys are variables which must not be readable by other users
 var secretConfigKeys = []string{"API_TOKEN", "GEMINI_API_KEY", "MISTRAL_API_KEY", "OPENAI_API_KEY"}
+
+// sharedGroupKey declares (in a file with secrets) that the file is
+// intentionally shared with members of a group, e.g. a system-wide file with
+// institution's API keys. It applies to the file it is written in only.
+const sharedGroupKey = "SHARED_WITH_GROUP"
 
 // configLocations describes where configuration files are looked for
 type configLocations struct {
@@ -101,9 +112,19 @@ func (loc configLocations) files() []string {
 	return ans
 }
 
+// isSystemFile tells whether path is in one of the system config dirs
+func (loc configLocations) isSystemFile(path string) bool {
+	for _, d := range loc.systemDirs {
+		if path == filepath.Join(d, configAppDir, configFileName) {
+			return true
+		}
+	}
+	return false
+}
+
 // loadConfig reads and merges the configuration files (missing ones are
 // skipped, except for an explicit one). It returns warnings about files
-// with secrets readable by other users.
+// with unsafe permissions.
 func loadConfig(loc configLocations) (values map[string]string, warnings []string, err error) {
 	values = make(map[string]string)
 	for _, path := range loc.files() {
@@ -116,19 +137,32 @@ func loadConfig(loc configLocations) (values map[string]string, warnings []strin
 		if err != nil {
 			return nil, nil, fmt.Errorf("failed to read %s: %w", path, err)
 		}
-		if w := checkSecretsReadable(path, file); w != "" {
-			warnings = append(warnings, w)
+		if st, err := os.Stat(path); err == nil {
+			warnings = append(warnings, checkConfigPerms(path, st, file, loc.isSystemFile(path))...)
 		}
 		for k, v := range file {
-			values[k] = v
+			if k != sharedGroupKey { // a declaration about the file only
+				values[k] = v
+			}
 		}
 	}
 	return values, warnings, nil
 }
 
-// checkSecretsReadable returns a warning if a file with secrets can be read
-// by other users
-func checkSecretsReadable(path string, values map[string]string) string {
+// checkConfigPerms returns warnings about a configuration file which other
+// users can modify (they could e.g. redirect API_URL and collect tokens) or
+// which contains secrets readable by unintended users
+func checkConfigPerms(path string, st os.FileInfo, values map[string]string, system bool) []string {
+	var warnings []string
+	perm := st.Mode().Perm()
+	if perm&0o022 != 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"%s can be modified by other users (fix: chmod go-w %s)", path, path))
+	}
+	if uid, ok := fileOwner(st); ok && uid != 0 && uid != os.Getuid() {
+		warnings = append(warnings, fmt.Sprintf(
+			"%s is owned by another user (uid %d), who can change its settings", path, uid))
+	}
 	var secrets []string
 	for _, k := range secretConfigKeys {
 		if values[k] != "" {
@@ -136,14 +170,98 @@ func checkSecretsReadable(path string, values map[string]string) string {
 		}
 	}
 	if len(secrets) == 0 {
-		return ""
+		return warnings
 	}
-	st, err := os.Stat(path)
-	if err != nil || st.Mode().Perm()&0o077 == 0 {
-		return ""
+	what := fmt.Sprintf("%s contains %s", path, strings.Join(secrets, ", "))
+	group := values[sharedGroupKey]
+	if group == "" {
+		if perm&0o077 == 0 {
+			return warnings
+		}
+		if system {
+			return append(warnings, fmt.Sprintf(
+				"%s but other users can read it (fix: add %s=<group> to the file, then "+
+					"chgrp <group> %s; chmod 640 %s)", what, sharedGroupKey, path, path))
+		}
+		return append(warnings, fmt.Sprintf(
+			"%s but other users can read it (fix: chmod 600 %s)", what, path))
 	}
-	return fmt.Sprintf("%s contains %s but other users can read it (fix: chmod 600 %s)",
-		path, strings.Join(secrets, ", "), path)
+	// the file is intentionally shared with a group
+	if perm&0o004 != 0 {
+		warnings = append(warnings, fmt.Sprintf(
+			"%s and is meant for group %s but all users can read it (fix: chmod o-r %s)",
+			what, group, path))
+	}
+	gid, status := lookupGroupGid(group)
+	switch status {
+	case groupFound:
+		if fileGid, ok := fileGroup(st); ok && strconv.Itoa(fileGid) != gid {
+			warnings = append(warnings, fmt.Sprintf(
+				"%s and is meant for group %s but belongs to another group (fix: chgrp %s %s)",
+				what, group, group, path))
+		}
+	case groupNotFound:
+		warnings = append(warnings, fmt.Sprintf(
+			"%s and is meant for group %s but no such group exists (%s)",
+			what, group, sharedGroupKey))
+	}
+	return warnings
+}
+
+type groupLookupStatus int
+
+const (
+	groupFound groupLookupStatus = iota
+	groupNotFound
+	// groupUnknown means the group cannot be resolved (no NSS tool available etc.)
+	groupUnknown
+)
+
+// getentTimeout limits a group lookup (an LDAP server may be slow or down)
+const getentTimeout = 3 * time.Second
+
+// lookupGroupGid returns the gid of a group given by its name or a numeric
+// gid. Go's own lookup (without cgo) reads /etc/group only, so for groups
+// from LDAP (sssd etc.) it falls back to getent, which uses NSS.
+func lookupGroupGid(group string) (string, groupLookupStatus) {
+	if _, err := strconv.Atoi(group); err == nil {
+		return group, groupFound
+	}
+	if g, err := user.LookupGroup(group); err == nil {
+		return g.Gid, groupFound
+	}
+	if strings.HasPrefix(group, "-") {
+		return "", groupNotFound
+	}
+	getent, err := exec.LookPath("getent")
+	if err != nil {
+		return "", groupUnknown
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), getentTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, getent, "group", group).Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 { // key not found
+			return "", groupNotFound
+		}
+		return "", groupUnknown
+	}
+	return parseGetentGroup(string(out))
+}
+
+// parseGetentGroup extracts the gid from `getent group` output
+// (name:password:gid:members)
+func parseGetentGroup(out string) (string, groupLookupStatus) {
+	line, _, _ := strings.Cut(out, "\n")
+	fields := strings.Split(line, ":")
+	if len(fields) < 3 {
+		return "", groupUnknown
+	}
+	if _, err := strconv.Atoi(fields[2]); err != nil {
+		return "", groupUnknown
+	}
+	return fields[2], groupFound
 }
 
 // updateConfigFile sets variables in a configuration file (other lines,
