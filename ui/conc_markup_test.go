@@ -71,7 +71,7 @@ func TestRenderElementsAllAttrs(t *testing.T) {
 	// "hlavu" has no tag, "." no lemma
 	line.Text[3].(*concordance.Token).Attrs["tag"] = "NNFS4"
 	delete(line.Text[5].(*concordance.Token).Attrs, "lemma")
-	assert.Equal(t, "<s> Zvedl⋄zvednout⋄ psovi⋄pes⋄ hlavu⋄hlava⋄NNFS4.⋄⋄ <lb/> </s>",
+	assert.Equal(t, "<s> Zvedl"+attrSep+"zvednout"+attrSep+" psovi"+attrSep+"pes"+attrSep+" hlavu"+attrSep+"hlava"+attrSep+"NNFS4."+attrSep+attrSep+" <lb/> </s>",
 		ansi.Strip(renderElements(line.Text, lipgloss.NewStyle(), []string{"word", "lemma", "tag"})))
 }
 
@@ -85,8 +85,8 @@ func TestKwicLayoutAllAttrs(t *testing.T) {
 	got := ansi.Strip(v.kwicLayout(markupLine(t), lipgloss.NewStyle(), 80))
 	assert.Equal(t, 80, ansi.StringWidth(got))
 	// only KWIC shows all attributes, the contexts keep the selected one
-	assert.Contains(t, got, "<s> Zvedl psovi⋄pes hlavu. <lb/> </s>")
-	assert.Contains(t, v.summary(), "KWIC: word⋄lemma")
+	assert.Contains(t, got, "<s> Zvedl psovi"+attrSep+"pes hlavu. <lb/> </s>")
+	assert.Contains(t, v.summary(), "KWIC: word"+attrSep+"lemma")
 
 	// KWIC stays in the same column as without the attributes
 	v.env.concAllAttrs = false

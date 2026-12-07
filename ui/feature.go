@@ -50,8 +50,12 @@ type Env struct {
 	concNoShuffle bool
 	concTextProps int // 0 = none, 1 = basic, 2 = all
 	concMarkup    bool
-	// concAllAttrs shows all positional attributes of each token in the lines
+	// concAllAttrs shows all positional attributes of KWIC tokens in the lines
 	concAllAttrs bool
+	// concDetailAttrs maps corpus ID => attributes shown in the token detail
+	// (nil = the default, i.e. the attributes returned by /concordance;
+	// a missing key = not loaded from DB yet)
+	concDetailAttrs map[string][]string
 
 	// token frequency settings (kept for the whole session)
 	freqAttr      map[string]string // corpus ID => attribute
@@ -75,26 +79,27 @@ type Env struct {
 
 func NewEnv(client *api.Client, lang string, pageSize, contextWidth int) *Env {
 	return &Env{
-		Client:        client,
-		Lang:          lang,
-		PageSize:      pageSize,
-		ContextWidth:  contextWidth,
-		HistorySize:   DefaultHistorySize,
-		attrCache:     make(map[string][]corpusAttr),
-		structCache:   make(map[string][]corpusAttr),
-		concTextProps: 2,
-		freqAttr:      make(map[string]string),
-		freqMaxItems:  freqMaxItemsSteps[0],
-		freqFLimit:    1,
-		ttAttrOptions: make(map[string]ttAttrOptions),
-		ttAttr:        make(map[string]string),
-		ttMaxItems:    freqMaxItemsSteps[0],
-		ttFLimit:      1,
-		collMeasure:   collDefaultMeasure,
-		collAttr:      make(map[string]string),
-		collWindow:    [2]int{5, 5},
-		collMinFreq:   3,
-		collMaxItems:  freqMaxItemsSteps[0],
+		Client:          client,
+		Lang:            lang,
+		PageSize:        pageSize,
+		ContextWidth:    contextWidth,
+		HistorySize:     DefaultHistorySize,
+		attrCache:       make(map[string][]corpusAttr),
+		structCache:     make(map[string][]corpusAttr),
+		concTextProps:   2,
+		concDetailAttrs: make(map[string][]string),
+		freqAttr:        make(map[string]string),
+		freqMaxItems:    freqMaxItemsSteps[0],
+		freqFLimit:      1,
+		ttAttrOptions:   make(map[string]ttAttrOptions),
+		ttAttr:          make(map[string]string),
+		ttMaxItems:      freqMaxItemsSteps[0],
+		ttFLimit:        1,
+		collMeasure:     collDefaultMeasure,
+		collAttr:        make(map[string]string),
+		collWindow:      [2]int{5, 5},
+		collMinFreq:     3,
+		collMaxItems:    freqMaxItemsSteps[0],
 	}
 }
 

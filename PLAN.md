@@ -118,10 +118,21 @@ change it.
       window setting); `tab`/`shift+tab` switch fields, an empty collocate = no filter.
       Changing the corpus from the query screen moved from `tab` to `ctrl+o`
 - [x] `v` toggles showing all positional attributes of the KWIC tokens (the same set as the
-      `enter` token detail: `word` + attrs in `/info` order), e.g. `started⋄start⋄VVD`; the
-      contexts keep the `a`-selected attribute. The separator `⋄` (U+22C4, always one cell wide)
-      is muted, a missing value is empty. The summary line adds `KWIC: word⋄lemma⋄…`.
-      Session-wide (`Env.concAllAttrs`), so drill-downs keep it
+      `enter` token detail, limited to attributes `/concordance` returns), e.g.
+      `started／start／VVD`; the contexts keep the `a`-selected attribute. The separator `／`
+      (U+FF0F, full-width solidus) is muted, a missing value is empty. The summary line adds
+      `KWIC: word／lemma／…`. Session-wide (`Env.concAllAttrs`), so drill-downs keep it
+- [x] token detail attributes per corpus (`ui/concdetail.go`): `o` in the token detail opens
+      a checklist (`ui/checklist.go`) of all corpus attributes from `/info` (those returned by
+      `/concordance` are marked "default"); `space` toggles, `a` all/none, `d` back to the default
+      (= the attributes `/concordance` returns, i.e. configured in MQuery), `enter` applies.
+      Stored in the DB (`corpus_settings`, name `conc.detailAttrs`, JSON list; no row = default).
+      `/concordance` returns only the MQuery-configured attributes, so other selected ones are
+      loaded for the shown line via `GET /token-context` (`idx` = the line's `ref` `#<pos>`,
+      `leftCtx`/`kwicLen`/`rightCtx` = the line's token counts, `attr` = `word` + the missing ones)
+      and merged into the line's tokens aligned by the first KWIC token (`strong` in the
+      response; the left context may be shorter at the corpus start). One request per shown line
+      and selection
 - [ ] maybe: a horizontal "interlinear" mode showing word/lemma/tag stacked
 
 ### M2 – token frequencies (`GET /freqs/:corpusId`) ✅ (first iteration)

@@ -63,6 +63,10 @@ type concView struct {
 	// detail is a modal with the selected line's tokens or text properties
 	detail     *modal
 	detailMode detailMode
+	// detailAttrPicker is open when selecting the token detail attributes
+	detailAttrPicker *checkList
+	// extra are attributes of the selected line not returned by /concordance
+	extra detailExtra
 
 	// preloaded is a response to be used instead of the first fetch
 	preloaded *api.ConcordanceResponse
@@ -221,13 +225,23 @@ func (v *concView) dispAttrName() string {
 	return v.attrs[v.dispAttr-1]
 }
 
-// kwicAttrNames returns the attributes rendered for KWIC tokens: all of them
-// (as in the token detail) or just the selected one (as in the contexts)
+// kwicAttrNames returns the attributes rendered for KWIC tokens: those of
+// the token detail (as far as /concordance returns them) or just the selected
+// one (as in the contexts)
 func (v *concView) kwicAttrNames() []string {
-	if v.env.concAllAttrs {
-		return append([]string{"word"}, v.attrs...)
+	if !v.env.concAllAttrs {
+		return []string{v.dispAttrName()}
 	}
-	return []string{v.dispAttrName()}
+	var ans []string
+	for _, a := range v.detailAttrs() {
+		if v.inConcordance(a) {
+			ans = append(ans, a)
+		}
+	}
+	if len(ans) == 0 {
+		return v.defaultDetailAttrs()
+	}
+	return ans
 }
 
 func (v *concView) hasNextPage() bool {
@@ -261,6 +275,10 @@ func (v *concView) Update(msg tea.Msg) (ResultView, tea.Cmd) {
 		v.updateAttrs()
 		return v, nil
 
+	case tokenCtxMsg:
+		v.handleTokenCtx(msg)
+		return v, nil
+
 	case spinner.TickMsg:
 		if !v.loading {
 			return v, nil
@@ -275,6 +293,9 @@ func (v *concView) Update(msg tea.Msg) (ResultView, tea.Cmd) {
 		}
 		if v.attrPicker != nil {
 			return v.updateAttrPicker(msg)
+		}
+		if v.detailAttrPicker != nil {
+			return v.updateDetailAttrPicker(msg)
 		}
 		if v.detail != nil {
 			return v.updateDetail(msg)
@@ -322,26 +343,29 @@ func (v *concView) updateList(msg tea.KeyMsg) (ResultView, tea.Cmd) {
 	case "v":
 		v.env.concAllAttrs = !v.env.concAllAttrs
 	case "enter":
-		v.openDetail(detailTokens)
+		return v, v.openDetail(detailTokens)
 	case "t":
-		v.openDetail(detailTextTypes)
+		return v, v.openDetail(detailTextTypes)
 	}
 	return v, nil
 }
 
-func (v *concView) openDetail(mode detailMode) {
+func (v *concView) openDetail(mode detailMode) tea.Cmd {
 	if len(v.lines()) == 0 {
-		return
+		return nil
 	}
 	if v.detail == nil {
 		v.detail = newModal("", func(int) string { return "" })
 		v.detail.SetSize(v.width, v.height)
 	}
 	v.detailMode = mode
-	v.refreshDetail()
+	return v.refreshDetail()
 }
 
-func (v *concView) refreshDetail() {
+// refreshDetail updates the detail for the selected line (and loads
+// attributes not returned by /concordance if needed)
+func (v *concView) refreshDetail() tea.Cmd {
+	cmd := v.fetchDetailAttrs()
 	pos := fmt.Sprintf("line %s of %s",
 		formatInt(v.rowsOffset+v.nav.cursor+1), formatInt(v.resp.ConcSize))
 	switch v.detailMode {
@@ -350,6 +374,7 @@ func (v *concView) refreshDetail() {
 	default:
 		v.detail.SetContent("Tokens", pos, v.tokensContent)
 	}
+	return cmd
 }
 
 func (v *concView) updateDetail(msg tea.KeyMsg) (ResultView, tea.Cmd) {
@@ -365,8 +390,12 @@ func (v *concView) updateDetail(msg tea.KeyMsg) (ResultView, tea.Cmd) {
 		}
 		if mode == v.detailMode {
 			v.detail = nil
-		} else {
-			v.openDetail(mode)
+			return v, nil
+		}
+		return v, v.openDetail(mode)
+	case "o":
+		if v.detailMode == detailTokens {
+			v.openDetailAttrPicker()
 		}
 		return v, nil
 	case "q":
@@ -375,14 +404,14 @@ func (v *concView) updateDetail(msg tea.KeyMsg) (ResultView, tea.Cmd) {
 		if v.nav.cursor > 0 {
 			v.nav.cursor--
 			v.nav.fix(len(v.lines()), v.listHeight())
-			v.refreshDetail()
+			return v, v.refreshDetail()
 		}
 		return v, nil
 	case "right", "l":
 		if v.nav.cursor < len(v.lines())-1 {
 			v.nav.cursor++
 			v.nav.fix(len(v.lines()), v.listHeight())
-			v.refreshDetail()
+			return v, v.refreshDetail()
 		}
 		return v, nil
 	}
@@ -416,6 +445,9 @@ func (v *concView) View() string {
 		return placeOverlay(body, v.attrPicker.View(v.width), v.width, v.height)
 	}
 	if v.detail != nil {
+		if v.detailAttrPicker != nil {
+			return placeOverlay(v.detail.View(body), v.detailAttrPicker.View(v.width), v.width, v.height)
+		}
 		return v.detail.View(body)
 	}
 	return body
@@ -557,8 +589,9 @@ func tokenValue(t *concordance.Token, attr string) string {
 const glueStruct = "g"
 
 // attrSep separates attribute values of a token when more attributes are shown
-// (U+22C4 has a neutral East Asian width, i.e. it is always one cell wide)
-const attrSep = "⋄"
+// (U+FF0F, a full-width solidus: always two cells wide, which is fine as widths
+// are measured by ansi.StringWidth; avoid East Asian "ambiguous" width chars)
+const attrSep = "/"
 
 // renderToken renders the token's values of `attrs`; with more attributes,
 // the values are separated by a muted attrSep and missing values are empty
@@ -571,11 +604,7 @@ func renderToken(t *concordance.Token, st, sepStyle lipgloss.Style, attrs []stri
 		if i > 0 {
 			b.WriteString(sepStyle.Render(attrSep))
 		}
-		val := t.Attrs[a]
-		if a == "word" {
-			val = t.Word
-		}
-		if val != "" {
+		if val := attrValue(t, a); val != "" {
 			b.WriteString(st.Render(val))
 		}
 	}
@@ -706,18 +735,23 @@ func (v *concView) tokensContent(width int) string {
 		b.WriteString(errorStyle.Render("Error: ") +
 			lipgloss.NewStyle().Width(max(20, width-7)).Render(line.ErrMsg) + "\n\n")
 	}
-	toks := line.Text.Tokens()
+	toks, status, err := v.detailTokens(line)
+	if err != nil {
+		b.WriteString(errorStyle.Render(lipgloss.NewStyle().Width(max(20, width)).Render(err.Error())) + "\n\n")
+	} else if status != "" {
+		b.WriteString(mutedStyle.Render(status) + "\n\n")
+	}
 	if len(toks) == 0 {
 		return b.String()
 	}
-	cols := append([]string{"word"}, v.attrs...)
+	cols := v.detailAttrs()
 	widths := make([]int, len(cols))
 	for i, c := range cols {
 		widths[i] = ansi.StringWidth(c)
 	}
 	for _, t := range toks {
 		for i, c := range cols {
-			widths[i] = min(detailMaxColWidth, max(widths[i], ansi.StringWidth(tokenValue(t, c))))
+			widths[i] = min(detailMaxColWidth, max(widths[i], ansi.StringWidth(attrValue(t, c))))
 		}
 	}
 	numW := len(fmt.Sprint(len(toks)))
@@ -736,7 +770,7 @@ func (v *concView) tokensContent(width int) string {
 	for i, t := range toks {
 		cells := make([]string, len(cols))
 		for j, c := range cols {
-			cells[j] = tokenValue(t, c)
+			cells[j] = attrValue(t, c)
 		}
 		st := lipgloss.NewStyle()
 		marker := mutedStyle.Render(fmt.Sprintf("%*d ", numW, i+1))
@@ -759,8 +793,11 @@ func (v *concView) Help() string {
 	if v.attrPicker != nil {
 		return v.attrPicker.Help()
 	}
+	if v.detailAttrPicker != nil {
+		return v.detailAttrPicker.Help()
+	}
 	if v.detail != nil {
-		other := "t text types"
+		other := "t text types • o attributes"
 		if v.detailMode == detailTextTypes {
 			other = "enter tokens"
 		}

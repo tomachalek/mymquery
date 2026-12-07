@@ -1,5 +1,5 @@
 // Package storage is a local SQLite database of mymquery
-// (query history, AI chat conversations).
+// (query history, AI chat conversations, per-corpus settings).
 package storage
 
 import (
@@ -81,6 +81,13 @@ var migrations = []string{
 		size INTEGER NOT NULL DEFAULT 0,
 		last_used_at INTEGER NOT NULL,
 		PRIMARY KEY (corpus_id, subc_id)
+	);`,
+
+	`CREATE TABLE corpus_settings (
+		corpus_id TEXT NOT NULL,
+		name TEXT NOT NULL,
+		value TEXT NOT NULL,
+		PRIMARY KEY (corpus_id, name)
 	);`,
 }
 
