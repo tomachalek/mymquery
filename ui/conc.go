@@ -221,6 +221,15 @@ func (v *concView) dispAttrName() string {
 	return v.attrs[v.dispAttr-1]
 }
 
+// kwicAttrNames returns the attributes rendered for KWIC tokens: all of them
+// (as in the token detail) or just the selected one (as in the contexts)
+func (v *concView) kwicAttrNames() []string {
+	if v.env.concAllAttrs {
+		return append([]string{"word"}, v.attrs...)
+	}
+	return []string{v.dispAttrName()}
+}
+
 func (v *concView) hasNextPage() bool {
 	return v.resp != nil && v.rowsOffset+len(v.resp.Lines) < v.resp.ConcSize
 }
@@ -310,6 +319,8 @@ func (v *concView) updateList(msg tea.KeyMsg) (ResultView, tea.Cmd) {
 		names := append([]string{"word"}, v.attrs...)
 		v.attrPicker = newSelectList(
 			"Displayed attribute", attrSelectItems(names, v.env, v.corpus.ID), v.dispAttrName())
+	case "v":
+		v.env.concAllAttrs = !v.env.concAllAttrs
 	case "enter":
 		v.openDetail(detailTokens)
 	case "t":
@@ -447,6 +458,9 @@ func (v *concView) summary() string {
 		fmt.Sprintf("page %d/%d", page, max(1, pages)),
 		"showing: " + accentStyle.Render(v.dispAttrName()),
 	}
+	if v.env.concAllAttrs {
+		parts = append(parts, "KWIC: "+accentStyle.Render(strings.Join(v.kwicAttrNames(), attrSep)))
+	}
 	if opts := v.optionsSummary(); opts != "" {
 		parts = append(parts, mutedStyle.Render(opts))
 	}
@@ -493,12 +507,12 @@ func (v *concView) kwicLayout(line concordance.Line, base lipgloss.Style, avail 
 			kLast = i
 		}
 	}
-	attr := v.dispAttrName()
+	attr := []string{v.dispAttrName()}
 	if kFirst < 0 {
 		return fitRight(renderElements(elms, base, attr), avail, base)
 	}
 	leftW := max(5, (avail-2)*2/5)
-	kwic := renderElements(elms[kFirst:kLast+1], base, attr)
+	kwic := renderElements(elms[kFirst:kLast+1], base, v.kwicAttrNames())
 	maxKwic := max(1, avail-leftW-2-5)
 	if ansi.StringWidth(kwic) > maxKwic {
 		kwic = ansi.Truncate(kwic, maxKwic, "…")
@@ -542,9 +556,35 @@ func tokenValue(t *concordance.Token, attr string) string {
 // the surrounding tokens" (typically before punctuation)
 const glueStruct = "g"
 
+// attrSep separates attribute values of a token when more attributes are shown
+// (U+22C4 has a neutral East Asian width, i.e. it is always one cell wide)
+const attrSep = "⋄"
+
+// renderToken renders the token's values of `attrs`; with more attributes,
+// the values are separated by a muted attrSep and missing values are empty
+func renderToken(t *concordance.Token, st, sepStyle lipgloss.Style, attrs []string) string {
+	if len(attrs) == 1 {
+		return st.Render(tokenValue(t, attrs[0]))
+	}
+	var b strings.Builder
+	for i, a := range attrs {
+		if i > 0 {
+			b.WriteString(sepStyle.Render(attrSep))
+		}
+		val := t.Attrs[a]
+		if a == "word" {
+			val = t.Word
+		}
+		if val != "" {
+			b.WriteString(st.Render(val))
+		}
+	}
+	return b.String()
+}
+
 // renderElements renders tokens and structural markup (as muted tags;
 // glue structures join the surrounding tokens instead)
-func renderElements(elms []concordance.LineElement, base lipgloss.Style, attr string) string {
+func renderElements(elms []concordance.LineElement, base lipgloss.Style, attrs []string) string {
 	var b strings.Builder
 	sp := base.Render(" ")
 	tagStyle := base.Foreground(colMuted)
@@ -560,7 +600,7 @@ func renderElements(elms []concordance.LineElement, base lipgloss.Style, attr st
 			case concordance.MatchTypeColl:
 				st = collStyle.Background(base.GetBackground())
 			}
-			s = st.Render(tokenValue(e, attr))
+			s = renderToken(e, st, tagStyle, attrs)
 		case *concordance.Struct:
 			if isGlue(elms, i) {
 				glue = true
@@ -726,7 +766,7 @@ func (v *concView) Help() string {
 		}
 		return v.detail.Help() + " • ←/→ prev/next line • " + other + " • esc close • q quit"
 	}
-	return "↑/↓ move • enter tokens • t text types • a displayed attribute • o options • ←/→ page • r reload • esc edit query • q quit"
+	return "↑/↓ move • enter tokens • t text types • a displayed attribute • v all KWIC attributes • o options • ←/→ page • r reload • esc edit query • q quit"
 }
 
 // ---------------------------------- helpers

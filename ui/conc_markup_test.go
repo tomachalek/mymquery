@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/czcorpus/mquery-common/concordance"
@@ -31,9 +32,9 @@ func markupLine(t *testing.T) concordance.Line {
 func TestRenderElements(t *testing.T) {
 	line := markupLine(t)
 	assert.Equal(t, "<s> Zvedl psovi hlavu. <lb/> </s>",
-		ansi.Strip(renderElements(line.Text, lipgloss.NewStyle(), "word")))
+		ansi.Strip(renderElements(line.Text, lipgloss.NewStyle(), []string{"word"})))
 	assert.Equal(t, "<s> zvednout pes hlava. <lb/> </s>",
-		ansi.Strip(renderElements(line.Text, lipgloss.NewStyle(), "lemma")))
+		ansi.Strip(renderElements(line.Text, lipgloss.NewStyle(), []string{"lemma"})))
 }
 
 func TestKwicLayoutWithMarkup(t *testing.T) {
@@ -63,4 +64,39 @@ func TestKwicLayoutGlueAfterKwic(t *testing.T) {
 	assert.Contains(t, got, "Zvedl psovi. <lb/> </s>")
 	assert.Equal(t, strings.Index(ansi.Strip(v.kwicLayout(markupLine(t), lipgloss.NewStyle(), 60)), "psovi"),
 		strings.Index(got, "psovi"))
+}
+
+func TestRenderElementsAllAttrs(t *testing.T) {
+	line := markupLine(t)
+	// "hlavu" has no tag, "." no lemma
+	line.Text[3].(*concordance.Token).Attrs["tag"] = "NNFS4"
+	delete(line.Text[5].(*concordance.Token).Attrs, "lemma")
+	assert.Equal(t, "<s> Zvedl⋄zvednout⋄ psovi⋄pes⋄ hlavu⋄hlava⋄NNFS4.⋄⋄ <lb/> </s>",
+		ansi.Strip(renderElements(line.Text, lipgloss.NewStyle(), []string{"word", "lemma", "tag"})))
+}
+
+func TestKwicLayoutAllAttrs(t *testing.T) {
+	v := newTestConcView(t)
+	v.resp.Lines = []concordance.Line{markupLine(t)}
+	v.updateAttrs()
+	v.env.concAllAttrs = true
+	v.width = 200
+	assert.Equal(t, []string{"word", "lemma"}, v.kwicAttrNames())
+	got := ansi.Strip(v.kwicLayout(markupLine(t), lipgloss.NewStyle(), 80))
+	assert.Equal(t, 80, ansi.StringWidth(got))
+	// only KWIC shows all attributes, the contexts keep the selected one
+	assert.Contains(t, got, "<s> Zvedl psovi⋄pes hlavu. <lb/> </s>")
+	assert.Contains(t, v.summary(), "KWIC: word⋄lemma")
+
+	// KWIC stays in the same column as without the attributes
+	v.env.concAllAttrs = false
+	plain := ansi.Strip(v.kwicLayout(markupLine(t), lipgloss.NewStyle(), 80))
+	assert.Equal(t, strings.Index(plain, "psovi"), strings.Index(got, "psovi"))
+	v.env.concAllAttrs = true
+
+	// the toggle key switches back to the selected attribute
+	v.updateList(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("v")})
+	assert.False(t, v.env.concAllAttrs)
+	assert.Equal(t, []string{"word"}, v.kwicAttrNames())
+	assert.NotContains(t, v.summary(), "KWIC:")
 }

@@ -117,6 +117,11 @@ change it.
       "Collocate (CQL)" and "Collocate window" (`left,right`, shared with the collocations
       window setting); `tab`/`shift+tab` switch fields, an empty collocate = no filter.
       Changing the corpus from the query screen moved from `tab` to `ctrl+o`
+- [x] `v` toggles showing all positional attributes of the KWIC tokens (the same set as the
+      `enter` token detail: `word` + attrs in `/info` order), e.g. `started⋄start⋄VVD`; the
+      contexts keep the `a`-selected attribute. The separator `⋄` (U+22C4, always one cell wide)
+      is muted, a missing value is empty. The summary line adds `KWIC: word⋄lemma⋄…`.
+      Session-wide (`Env.concAllAttrs`), so drill-downs keep it
 - [ ] maybe: a horizontal "interlinear" mode showing word/lemma/tag stacked
 
 ### M2 – token frequencies (`GET /freqs/:corpusId`) ✅ (first iteration)

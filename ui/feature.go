@@ -50,6 +50,8 @@ type Env struct {
 	concNoShuffle bool
 	concTextProps int // 0 = none, 1 = basic, 2 = all
 	concMarkup    bool
+	// concAllAttrs shows all positional attributes of each token in the lines
+	concAllAttrs bool
 
 	// token frequency settings (kept for the whole session)
 	freqAttr      map[string]string // corpus ID => attribute
