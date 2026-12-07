@@ -171,7 +171,11 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
-			a.closeResults()
+			// the views are only closed (not removed): Bubble Tea renders
+			// the last frame after tea.Quit, i.e. a result screen needs them
+			for _, r := range a.results {
+				r.Close()
+			}
 			a.chat.Close()
 			return a, tea.Quit
 		}
