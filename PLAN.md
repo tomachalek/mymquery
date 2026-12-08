@@ -16,31 +16,59 @@ go build -o mymquery .   # or: make
 ```
 ./
   main.go          flags, program start
+  config.go        env files (XDG locations, merging, permission checks, saving the chat setup)
+  config_unix.go   file owner/group lookup (config_other.go: no-op elsewhere)
+  dotenv.go        KEY=VALUE env file parser
+  auth.go          MQuery API authentication (CNC login / token header)
+  chatconf.go      AI chat configuration (backend, models, keys) from env + flags
+  chatmgr.go       creates AI chat sessions (at startup and from the setup form)
   api/             thin HTTP client (one file per API area)
-    client.go      base client, error decoding, /corplist, /info
+    client.go      base client, error decoding, login, /corplist, /info
     conc.go        /concordance
+    freqs.go       /freqs
+    ttypes.go      /text-types, /text-types-avail-values
+    colls.go       /collocations
+    wordlist.go    /word-list
+    subc.go        /subcorpus
   ui/
     app.go         root model: screen routing, header/footer, shared session
     feature.go     Feature registry + ResultView interface
     styles.go      lipgloss styles
+    help.go        footer help rendering
     menu.go        function menu
     corpsel.go     corpus selection (filterable list)
     query.go       query input
+    history.go     query history
     subc.go        subcorpus picker (ctrl+s in the query input)
     concopts.go    concordance options (form)
     form.go        optionsForm (a reusable modal form)
+    modal.go       scrollable modal window
+    selectlist.go  modal "pick one" list
     conc.go        concordance result view
+    freqs.go       token frequencies view (M2)
+    ttypes.go      text type frequencies view (M3)
+    colls.go       collocations view (M4)
+    wordlist.go    word list view (M6)
+    freqtable.go   shared sortable frequency table + pickers
+    savecsv.go     CSV export dialog
     chat.go        AI chat screen (M5)
+    chatsetup.go   AI chat setup form (ctrl+l in the chat)
     chatresult.go  stored chat results → result views (or a generic view, see jsonview.go)
+    jsonview.go    generic result view
     chatlist.go    saved chats list (open / delete)
+    chatsearch.go  saved chats search
+    chatlinks.go   clickable [rN] references
     markdown.go    markdown rendering of chat answers (glamour + cache)
     mdtable.go     markdown tables (rendered by us at their natural width)
   llm/             provider-neutral chat completion + tool calling (ported from NLQL)
+    backend.go     Backend / StreamingBackend interfaces, messages
     genai.go       Gemini backend
     mistral.go     Mistral backend (plain HTTP + SSE, ported from NLQL)
+    openai.go      OpenAI-compatible backend (go-openai; e.g. llama-server)
     models.go      primary + fallback models (shared by the backends)
-  agent/           AI chat: in-process MQuery MCP server, agent loop, result store
-  storage/         local SQLite DB: query history, saved chats
+  agent/           AI chat: in-process MQuery MCP server, agent loop, result store,
+                   CQLizer helper tools (external.go), CQL validation (validate.go)
+  storage/         local SQLite DB: query history, subcorpora, saved chats
 ```
 
 Every function is a `Feature` with its own `ResultView`. The app shell
@@ -83,12 +111,26 @@ change it.
       CSV file name hashes and logged in `queries.subcorpus`. Selecting a different corpus resets it.
       The AI chat gets it in the system prompt
 - [x] HTTP errors shown inline (MQuery's `{"error": ...}` is decoded)
-- [x] `.env` support (`-env-file`, default `./.env`; `-no-env-file` skips it; real env vars take precedence):
-      `API_URL` (or `MQUERY_API_URL`), `API_TOKEN`, `LOGIN_URL` (default `https://korpus.cz/login`).
-      With `API_TOKEN` set, the app logs in on startup (POST `personal_access_token`,
-      see https://wiki.korpus.cz/doku.php/en:manualy:api) and sends the session cookie
-      with every request; failed login aborts startup. Header shows `api: <url>` on the
-      right, plus `(authenticated)` when logged in
+- [x] env files (`config.go`, XDG): `$XDG_CONFIG_DIRS/mymquery/env` → `$XDG_CONFIG_HOME/mymquery/env`
+      → `./.env` (only when the binary is run from the current directory, i.e. a development setup)
+      or a file given by `-env-file`; a later file overrides an earlier one, real env vars take
+      precedence, `-no-env-file` skips all files. Variables: `API_URL` (or `MQUERY_API_URL`),
+      `API_TOKEN`, `API_AUTH`, `API_TOKEN_HEADER`, `LOGIN_URL` (default `https://korpus.cz/login`),
+      plus the AI chat ones (M5). Header shows `api: <url>` on the right, plus `(authenticated)`
+      when logged in
+- [x] API authentication (`auth.go`), used only with `API_TOKEN` set; `API_AUTH` / `-auth`:
+      - `cnc` (default): login on startup (POST `personal_access_token`, see
+        https://wiki.korpus.cz/doku.php/en:manualy:api), the session cookie is sent with every
+        request; failed login aborts startup
+      - `header`: the token is sent directly to MQuery in the `API_TOKEN_HEADER` / `-token-header`
+        header (must match MQuery's `auth.TokenHeaderName`; e.g. direct access within an internal
+        network). A header given explicitly by `-H` takes precedence
+- [x] env file permission checks: warnings for files writable by others or owned by another user
+      (their `API_URL` could redirect requests and tokens) and for secrets (`API_TOKEN`,
+      `*_API_KEY`) readable by others. A system-wide file with shared keys can declare
+      `SHARED_WITH_GROUP=<group|gid>` – then it may be readable by that group (resolved via
+      `getent` as a fallback, so LDAP groups work). The chat setup form saves to the user's env
+      file (0600, written via a temp file + rename, other lines kept)
 
 ### M1 – concordance (`GET /concordance/:corpusId`) ✅ (first iteration)
 - [x] KWIC layout: right-aligned left context, highlighted KWIC, right context
@@ -147,8 +189,8 @@ change it.
       original query gets `& attr="value"` (with `(?i)` when case is ignored). Queries that
       are not a plain sequence of positions (`within`, `{n}`, `|`, …) fall back to value-only
       conditions; the concordance summary says so.
-- [ ] word-list mode (regexp input) – there is no dedicated endpoint; maybe
-      `/freqs` with `[word="<regexp>"]` and `attr=word` is good enough
+- [x] word-list mode (regexp input) – done as a separate function using the new
+      `/word-list` endpoint, see M6
 - [ ] note: MQuery's `examplesQueryTpl` in the response is never filled – if it gets
       implemented server-side, it could replace the client-side query building
 
@@ -307,6 +349,26 @@ A chat with an LLM which queries MQuery via an in-process MQuery MCP server
       the regular UI when running on an internal network
 - [ ] token costs: `corpus_list` and `corpus_info` outputs are large and re-sent each iteration
 
+### M6 – word list (`GET /word-list/:corpusId`) ✅ (first iteration)
+Values of a positional attribute matching a regexp with their frequencies. The server uses only
+the attribute lexicon and precalculated frequencies (no concordance), so it is much faster than
+`/freqs` for broad patterns. Needs MQuery with `/word-list` (czcorpus/mquery PR #299).
+- [x] menu item before the AI chat; the input is a regexp (whole value, case-sensitive) with its
+      own `QueryType` (`regexp`), so CQL queries are not prefilled into it; no query history
+- [x] table: value | freq | % of the total freq of all matching values (only for `frq`) | bar.
+      `s` toggles the server order (by freq, desc) and value order
+- [x] `a` attribute (default: last used for the corpus → `word`), `t` frequency type
+      (`frq` / `arf` / `docf`; the latter two need precalculated data – the server error is shown),
+      `f` / `F` min / max freq (0 = no limit), `m`/`+`/`-` max items (server max 1000)
+- [x] summary: number of all matching values (`totalTypes`, incl. those cut by max items),
+      total freq, settings
+- [x] `enter` → nested concordance `[attr="<escaped value>"]`; `e` CSV export
+- [x] only saved subcorpora are supported by the server: subcorpora configured in MQuery
+      (aliases from `/corplist`) are rejected client-side with an explanation
+- [x] settings are kept for the session (after a successful response)
+- [ ] AI chat: MQuery's MCP package has no word-list tool yet
+- [ ] query history for regexps (the `queries` table could filter by feature)
+
 ### Shared UI components
 - `selectList` (`ui/selectlist.go`): modal "pick one" box drawn over the view
   (`placeOverlay`), filter by typing (exact match first), current value marked `●`,
@@ -327,7 +389,8 @@ A chat with an LLM which queries MQuery via an in-process MQuery MCP server
   plus shared min freq / max items pickers (used by M2, M3)
 
 ### Later / cross-cutting
-- config file (API URL, headers, defaults)
+- config: env files are done (see M0); UI defaults (context width, page size, …) are flags only –
+  they could be read from the env files too
 - query history: a searchable picker (`ctrl+r`, `selectList`), maybe filter by corpus (already stored)
 - [x] `e` saves the token freqs / text types / collocations table as CSV (`ui/savecsv.go`):
       a path dialog prefilled with `<token-freqs|text-types|colls>-<hash>.csv`, where the hash
@@ -362,6 +425,6 @@ A chat with an LLM which queries MQuery via an in-process MQuery MCP server
   (other endpoints omit it); left as is to keep the response unchanged
 
 ### Testing notes
-- unit tests: `go test ./...` (CQL helpers, select list, collocation window)
+- unit tests: `go test ./...` or `make test` (`make` = tests + CGO-free build, `make rtest` = with `-race`)
 - manual: run in a detached tmux session and use `capture-pane -p` (`-e` for colours);
   send keys one by one (a burst like `/bnc` is parsed as one multi-rune key)

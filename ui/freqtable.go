@@ -36,9 +36,16 @@ func newMinFreqPicker(title string, current int) *selectList {
 		withCustom("filter or type a number", parsePositiveInt(1, freqFLimitLimit))
 }
 
-func newMaxItemsPicker(current int) *selectList {
-	return newSelectList("Max. items", intSelectItems(freqMaxItemsSteps), fmt.Sprint(current)).
-		withCustom("filter or type a number", parsePositiveInt(1, freqMaxItemsLimit))
+// newMaxItemsPicker offers presets up to `limit` and a typed number within [1, limit]
+func newMaxItemsPicker(current, limit int) *selectList {
+	var steps []int
+	for _, s := range freqMaxItemsSteps {
+		if s <= limit {
+			steps = append(steps, s)
+		}
+	}
+	return newSelectList("Max. items", intSelectItems(steps), fmt.Sprint(current)).
+		withCustom("filter or type a number", parsePositiveInt(1, limit))
 }
 
 // stepMaxItems returns the next (dir > 0) or previous (dir < 0) preset

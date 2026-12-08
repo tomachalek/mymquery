@@ -75,6 +75,13 @@ type Env struct {
 	collWindow   [2]int            // left, right (both >= 0)
 	collMinFreq  int
 	collMaxItems int
+
+	// word list settings
+	wlAttr     map[string]string // corpus ID => attribute
+	wlSortBy   string
+	wlMinFreq  int
+	wlMaxFreq  int // 0 = no limit
+	wlMaxItems int
 }
 
 func NewEnv(client *api.Client, lang string, pageSize, contextWidth int) *Env {
@@ -100,6 +107,10 @@ func NewEnv(client *api.Client, lang string, pageSize, contextWidth int) *Env {
 		collWindow:      [2]int{5, 5},
 		collMinFreq:     3,
 		collMaxItems:    freqMaxItemsSteps[0],
+		wlAttr:          make(map[string]string),
+		wlSortBy:        api.WordListFreq,
+		wlMinFreq:       1,
+		wlMaxItems:      freqMaxItemsSteps[0],
 	}
 }
 
@@ -170,7 +181,11 @@ func (f Feature) Implemented() bool {
 	return f.NewView != nil || f.Chat
 }
 
-const queryTypeCQL = "cql"
+const (
+	queryTypeCQL = "cql"
+	// queryTypeRegexp is a regular expression matching attribute values
+	queryTypeRegexp = "regexp"
+)
 
 func DefaultFeatures() []Feature {
 	return []Feature{
@@ -210,6 +225,15 @@ func DefaultFeatures() []Feature {
 			InputPlaceholder: `e.g. [lemma="house"]`,
 			QueryType:        queryTypeCQL,
 			NewView:          newCollsView,
+		},
+		{
+			ID:               "wordlist",
+			Title:            "Word list",
+			Description:      "attribute values matching a regular expression, with frequencies",
+			InputLabel:       "Regular expression (matches whole values, case-sensitive)",
+			InputPlaceholder: "e.g. .*ing",
+			QueryType:        queryTypeRegexp,
+			NewView:          newWordListView,
 		},
 		{
 			ID:          "chat",

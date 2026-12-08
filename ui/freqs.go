@@ -244,7 +244,7 @@ func (v *freqsView) updateKeys(msg tea.KeyMsg) (ResultView, tea.Cmd) {
 	case "f":
 		v.openPicker(pickFLimit, newFLimitPicker(v.flimit))
 	case "m":
-		v.openPicker(pickMaxItems, newMaxItemsPicker(v.maxItems))
+		v.openPicker(pickMaxItems, newMaxItemsPicker(v.maxItems, freqMaxItemsLimit))
 	case "i":
 		v.matchCase = !v.matchCase
 		return v, v.fetch()

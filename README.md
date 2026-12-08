@@ -1,7 +1,7 @@
 # mymquery
 
 A terminal UI for [MQuery](https://github.com/czcorpus/mquery), a corpus querying HTTP API
-built on Manatee-Open: concordances, frequencies, text types and collocations, plus an
+built on Manatee-Open: concordances, frequencies, text types, collocations and word lists, plus an
 AI chat that queries corpora for you (Gemini, Mistral or an OpenAI-compatible server such
 as llama-server).
 

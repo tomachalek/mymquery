@@ -31,6 +31,8 @@ const (
 	pickMaxItems
 	pickMeasure
 	pickWindow
+	pickFreqType
+	pickMaxFreq
 )
 
 // viewSeq provides unique view IDs so that async responses

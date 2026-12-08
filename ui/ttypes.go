@@ -336,7 +336,7 @@ func (v *ttypesView) updateKeys(msg tea.KeyMsg) (ResultView, tea.Cmd) {
 	case "f":
 		v.picker, v.pickerFor = newFLimitPicker(v.flimit), pickFLimit
 	case "m":
-		v.picker, v.pickerFor = newMaxItemsPicker(v.maxItems), pickMaxItems
+		v.picker, v.pickerFor = newMaxItemsPicker(v.maxItems, freqMaxItemsLimit), pickMaxItems
 	case "+", "=", "-":
 		dir := 1
 		if key == "-" {

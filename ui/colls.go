@@ -390,7 +390,7 @@ func (v *collsView) updateKeys(msg tea.KeyMsg) (ResultView, tea.Cmd) {
 	case "f":
 		v.openPicker(pickFLimit, newMinFreqPicker("Min. collocate frequency", v.minFreq))
 	case "m":
-		v.openPicker(pickMaxItems, newMaxItemsPicker(v.maxItems))
+		v.openPicker(pickMaxItems, newMaxItemsPicker(v.maxItems, freqMaxItemsLimit))
 	case "+", "=", "-":
 		dir := 1
 		if key == "-" {
