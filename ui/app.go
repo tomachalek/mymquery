@@ -19,10 +19,12 @@ const (
 	scrQuery
 	scrResult
 	scrChat
+	scrAbout
 )
 
-// header + empty line + footer
-const chromeHeight = 3
+// header + empty line (the footer is below the body and has
+// a variable height, see App.footerLines)
+const headerHeight = 2
 
 // position of the body on the screen: below the header and an empty line;
 // screens other than the corpus selection and results have side padding
@@ -44,6 +46,7 @@ type App struct {
 	corpSel corpSelModel
 	query   queryModel
 	chat    chatModel
+	about   aboutModel
 	// results is a stack of result views; the last one is active
 	// (nested views are e.g. concordances opened from a frequency list)
 	results []ResultView
@@ -65,6 +68,9 @@ type App struct {
 	historyErr error
 	// serverVersion is the MQuery server version ("" = not (yet) known)
 	serverVersion string
+	// footerLines is the current height of the footer help
+	// (it wraps to more lines if the help does not fit the width)
+	footerLines int
 }
 
 type serverInfoMsg struct {
@@ -120,7 +126,36 @@ func (a *App) Init() tea.Cmd {
 }
 
 func (a *App) bodyHeight() int {
-	return max(1, a.height-chromeHeight)
+	return max(1, a.height-headerHeight-max(1, a.footerLines))
+}
+
+// resize propagates the current window size to all the screens
+func (a *App) resize() {
+	a.menu.width = a.width - 2*bodyPadX
+	a.corpSel.SetSize(a.width, a.bodyHeight())
+	a.query.SetSize(a.width, a.bodyHeight())
+	a.chat.SetSize(a.width, a.bodyHeight())
+	a.about.SetSize(a.width-2*bodyPadX, a.bodyHeight())
+	for _, r := range a.results {
+		r.SetSize(a.width, a.bodyHeight())
+	}
+}
+
+// footerHelp returns the help of the current screen wrapped to the footer lines
+func (a *App) footerHelp() []string {
+	return wrapHelp(a.currentHelp(), a.width-2, maxFooterLines)
+}
+
+// syncFooter updates the footer height according to the current help
+// (and resizes the screens if it changed)
+func (a *App) syncFooter() {
+	if a.width == 0 {
+		return
+	}
+	if n := len(a.footerHelp()); n != a.footerLines {
+		a.footerLines = n
+		a.resize()
+	}
 }
 
 // Update processes a message. Mouse reporting is enabled only on the chat
@@ -129,6 +164,7 @@ func (a *App) bodyHeight() int {
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	wasChat := a.screen == scrChat
 	model, cmd := a.update(msg)
+	a.syncFooter()
 	if isChat := a.screen == scrChat; isChat != wasChat {
 		mouse := tea.DisableMouse
 		if isChat {
@@ -143,13 +179,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
-		a.menu.width = a.width - 2*bodyPadX
-		a.corpSel.SetSize(a.width, a.bodyHeight())
-		a.query.SetSize(a.width, a.bodyHeight())
-		a.chat.SetSize(a.width, a.bodyHeight())
-		for _, r := range a.results {
-			r.SetSize(a.width, a.bodyHeight())
-		}
+		a.resize()
 		return a, nil
 
 	case serverInfoMsg:
@@ -180,6 +210,17 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, tea.Quit
 		}
 		return a.updateActive(msg)
+
+	case openAboutMsg:
+		a.screen = scrAbout
+		a.about.serverVersion = a.serverVersion
+		return a, a.about.Start()
+
+	case aboutTickMsg:
+		if a.screen == scrAbout {
+			return a, a.about.Update(msg)
+		}
+		return a, nil
 
 	case featureSelectedMsg:
 		if a.features[msg.idx].Chat {
@@ -292,6 +333,8 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case scrChat:
 			a.chat.Blur()
 			a.screen = scrMenu
+		case scrAbout:
+			a.screen = scrMenu
 		case scrResult:
 			top := len(a.results) - 1
 			a.results[top].Close()
@@ -344,6 +387,8 @@ func (a *App) updateActive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.results[top], cmd = a.results[top].Update(msg)
 	case scrChat:
 		a.chat, cmd = a.chat.Update(msg)
+	case scrAbout:
+		cmd = a.about.Update(msg)
 	}
 	return a, cmd
 }
@@ -388,21 +433,20 @@ func (a *App) View() string {
 	if a.width == 0 {
 		return ""
 	}
-	var body, help string
+	var body string
 	switch a.screen {
 	case scrMenu:
-		body, help = a.menu.View(), a.menu.Help()
+		body = a.menu.View()
 	case scrCorpus:
-		body, help = a.corpSel.View(), a.corpSel.Help()
+		body = a.corpSel.View()
 	case scrQuery:
-		body, help = a.query.View(), a.query.Help()
-		if a.subcPicker.Active() {
-			help = a.subcPicker.Help()
-		}
+		body = a.query.View()
 	case scrResult:
-		body, help = a.activeResult().View(), a.activeResult().Help()
+		body = a.activeResult().View()
 	case scrChat:
-		body, help = a.chat.View(), a.chat.Help()
+		body = a.chat.View()
+	case scrAbout:
+		body = a.about.View()
 	}
 	if a.screen != scrCorpus && a.screen != scrResult {
 		body = lipgloss.NewStyle().Padding(0, bodyPadX).Render(body)
@@ -411,9 +455,38 @@ func (a *App) View() string {
 	if a.screen == scrQuery && a.subcPicker.Active() {
 		body = placeOverlay(body, a.subcPicker.View(a.width), a.width, a.bodyHeight())
 	}
-	footer := footerStyle.Render(ansi.Truncate(renderHelp(help), max(0, a.width-2), "…"))
+	helpLines := a.footerHelp()
+	for i, l := range helpLines {
+		helpLines[i] = renderHelp(l)
+	}
+	footer := footerStyle.Render(strings.Join(helpLines, "\n"))
 	// (see bodyTop)
 	return a.header() + "\n\n" + body + "\n" + footer
+}
+
+// currentHelp returns the key help of the current screen
+func (a *App) currentHelp() string {
+	switch a.screen {
+	case scrMenu:
+		return a.menu.Help()
+	case scrCorpus:
+		return a.corpSel.Help()
+	case scrQuery:
+		if a.subcPicker.Active() {
+			return a.subcPicker.Help()
+		}
+		return a.query.Help()
+	case scrResult:
+		if len(a.results) == 0 {
+			return ""
+		}
+		return a.activeResult().Help()
+	case scrChat:
+		return a.chat.Help()
+	case scrAbout:
+		return a.about.Help()
+	}
+	return ""
 }
 
 func (a *App) header() string {
@@ -428,6 +501,8 @@ func (a *App) header() string {
 		}
 		parts = append(parts, seg.Render(strings.Join(titles, " › ")))
 
+	} else if a.screen == scrAbout {
+		parts = append(parts, seg.Render("About"))
 	} else if a.screen != scrMenu {
 		parts = append(parts, seg.Render(a.features[a.featureIdx].Title))
 	}

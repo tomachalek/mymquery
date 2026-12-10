@@ -10,6 +10,8 @@ import (
 
 type featureSelectedMsg struct{ idx int }
 
+type openAboutMsg struct{}
+
 type menuModel struct {
 	features []Feature
 	cursor   int
@@ -44,6 +46,8 @@ func (m menuModel) Update(msg tea.Msg) (menuModel, tea.Cmd) {
 		}
 	case "enter", " ":
 		return m.choose()
+	case "a":
+		return m, func() tea.Msg { return openAboutMsg{} }
 	case "q":
 		return m, tea.Quit
 	}
@@ -83,5 +87,5 @@ func (m menuModel) View() string {
 }
 
 func (m menuModel) Help() string {
-	return fmt.Sprintf("↑/↓ move • enter select • 1-%d quick select • q quit", len(m.features))
+	return fmt.Sprintf("↑/↓ move • enter select • 1-%d quick select • a about • q quit", len(m.features))
 }

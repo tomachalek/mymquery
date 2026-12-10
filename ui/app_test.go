@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -21,4 +22,21 @@ func TestAppCtrlCOnResultScreen(t *testing.T) {
 	assert.Equal(t, tea.QuitMsg{}, cmd())
 	assert.NotPanics(t, func() { app.View() })
 	assert.ErrorIs(t, v.ctx.Err(), context.Canceled, "the views are closed")
+}
+
+// the footer help wraps to two lines on narrow screens; the body
+// shrinks so the whole view still fits the terminal height
+func TestAppFooterWraps(t *testing.T) {
+	app := NewApp(newTestEnv(t))
+	app.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
+	app.pushResult(newTestConcView(t))
+	app.screen = scrResult
+	app.Update(nil)
+	assert.Equal(t, 1, app.footerLines)
+	assert.Equal(t, 30, lipgloss.Height(app.View()))
+
+	app.Update(tea.WindowSizeMsg{Width: 50, Height: 30})
+	assert.Equal(t, 2, app.footerLines)
+	assert.Equal(t, 26, app.bodyHeight())
+	assert.Equal(t, 30, lipgloss.Height(app.View()))
 }
