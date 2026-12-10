@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/url"
+	"sort"
 	"strconv"
 )
 
@@ -79,21 +80,30 @@ type TextProperty struct {
 func (c *Client) CorpusTextProperties(ctx context.Context, corpusID string) ([]TextProperty, error) {
 	var resp struct {
 		Conf struct {
-			TextProperties map[string]struct {
-				Name         string `json:"name"`
-				IsInOverview bool   `json:"isInOverview"`
-			} `json:"textProperties"`
+			TextProperties textPropertiesConf `json:"textProperties"`
 		} `json:"conf"`
 	}
 	if err := c.get(ctx, &resp, url.Values{"attachConf": {"1"}}, "info", corpusID); err != nil {
 		return nil, err
 	}
-	ans := make([]TextProperty, 0, len(resp.Conf.TextProperties))
-	for id, p := range resp.Conf.TextProperties {
+	return resp.Conf.TextProperties.list(), nil
+}
+
+// textPropertiesConf is the `textProperties` part of a corpus configuration
+type textPropertiesConf map[string]struct {
+	Name         string `json:"name"`
+	IsInOverview bool   `json:"isInOverview"`
+}
+
+// list returns the configured (i.e. mapped) properties sorted by ID
+func (tp textPropertiesConf) list() []TextProperty {
+	ans := make([]TextProperty, 0, len(tp))
+	for id, p := range tp {
 		if p.Name == "" {
 			continue
 		}
 		ans = append(ans, TextProperty{ID: id, Attr: p.Name, IsInOverview: p.IsInOverview})
 	}
-	return ans, nil
+	sort.Slice(ans, func(i, j int) bool { return ans[i].ID < ans[j].ID })
+	return ans
 }

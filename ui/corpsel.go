@@ -98,6 +98,10 @@ type corpSelModel struct {
 	spinner spinner.Model
 	loading bool
 	err     error
+	// title is shown above the filter
+	title string
+	// enterHelp describes the enter key in the footer help
+	enterHelp string
 }
 
 // corpSelHeaderHeight is the number of lines above the list (title, filter, gap)
@@ -117,7 +121,18 @@ func newCorpSel(env *Env) corpSelModel {
 	ti.Focus()
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
-	return corpSelModel{env: env, list: l, filter: ti, spinner: sp, loading: true}
+	return corpSelModel{
+		env: env, list: l, filter: ti, spinner: sp, loading: true,
+		title: "Select a corpus", enterHelp: "enter select"}
+}
+
+// SelectedCorpus returns the corpus under the cursor (if any)
+func (m corpSelModel) SelectedCorpus() (api.CorpusItem, bool) {
+	if m.loading || m.err != nil {
+		return api.CorpusItem{}, false
+	}
+	it, ok := m.list.SelectedItem().(corpusListItem)
+	return it.c, ok
 }
 
 func (m corpSelModel) Init() tea.Cmd {
@@ -242,7 +257,7 @@ func (m corpSelModel) View() string {
 		return errorStyle.Render("Failed to load the list of corpora:\n\n"+m.err.Error()) +
 			"\n\n" + mutedStyle.Render("press r to retry")
 	}
-	header := "  " + titleStyle.Render("Select a corpus") + "\n" +
+	header := "  " + titleStyle.Render(m.title) + "\n" +
 		"  " + m.filter.View() + "\n\n"
 	if len(m.list.Items()) == 0 {
 		return header + mutedStyle.Render("  no matching corpora")
@@ -252,7 +267,7 @@ func (m corpSelModel) View() string {
 
 func (m corpSelModel) Help() string {
 	if m.filter.Value() != "" {
-		return "type to filter • ↑/↓ move • enter select • esc clear filter • ctrl+c quit"
+		return "type to filter • ↑/↓ move • " + m.enterHelp + " • esc clear filter • ctrl+c quit"
 	}
-	return "type to filter • ↑/↓ move • enter select • esc back • ctrl+c quit"
+	return "type to filter • ↑/↓ move • " + m.enterHelp + " • esc back • ctrl+c quit"
 }

@@ -20,6 +20,7 @@ const (
 	scrResult
 	scrChat
 	scrAbout
+	scrCorpora
 )
 
 // header + empty line (the footer is below the body and has
@@ -47,6 +48,7 @@ type App struct {
 	query   queryModel
 	chat    chatModel
 	about   aboutModel
+	corpora corpusBrowserModel
 	// results is a stack of result views; the last one is active
 	// (nested views are e.g. concordances opened from a frequency list)
 	results []ResultView
@@ -102,6 +104,7 @@ func NewApp(env *Env) *App {
 		features:   features,
 		menu:       menu,
 		corpSel:    newCorpSel(env),
+		corpora:    newCorpusBrowser(env),
 		subcPicker: newSubcPicker(env),
 		query:      newQuery(history),
 		chat:       newChat(env),
@@ -122,7 +125,7 @@ func (a *App) queryType() string {
 
 func (a *App) Init() tea.Cmd {
 	// corpus list is loaded right away so it is ready when needed
-	return tea.Batch(a.corpSel.Init(), fetchServerInfo(a.env.Client))
+	return tea.Batch(a.corpSel.Init(), a.corpora.Init(), fetchServerInfo(a.env.Client))
 }
 
 func (a *App) bodyHeight() int {
@@ -133,6 +136,7 @@ func (a *App) bodyHeight() int {
 func (a *App) resize() {
 	a.menu.width = a.width - 2*bodyPadX
 	a.corpSel.SetSize(a.width, a.bodyHeight())
+	a.corpora.SetSize(a.width, a.bodyHeight())
 	a.query.SetSize(a.width, a.bodyHeight())
 	a.chat.SetSize(a.width, a.bodyHeight())
 	a.about.SetSize(a.width-2*bodyPadX, a.bodyHeight())
@@ -223,6 +227,11 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case featureSelectedMsg:
+		if a.features[msg.idx].CorpusInfo {
+			a.featureIdx = msg.idx
+			a.screen = scrCorpora
+			return a, nil
+		}
 		if a.features[msg.idx].Chat {
 			if a.env.Chat == nil {
 				if a.env.ChatConfigure == nil {
@@ -333,7 +342,7 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case scrChat:
 			a.chat.Blur()
 			a.screen = scrMenu
-		case scrAbout:
+		case scrAbout, scrCorpora:
 			a.screen = scrMenu
 		case scrResult:
 			top := len(a.results) - 1
@@ -354,6 +363,8 @@ func (a *App) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
 	a.corpSel, cmd = a.corpSel.Update(msg)
+	cmds = append(cmds, cmd)
+	a.corpora, cmd = a.corpora.Update(msg)
 	cmds = append(cmds, cmd)
 	for i, r := range a.results {
 		a.results[i], cmd = r.Update(msg)
@@ -389,6 +400,8 @@ func (a *App) updateActive(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.chat, cmd = a.chat.Update(msg)
 	case scrAbout:
 		cmd = a.about.Update(msg)
+	case scrCorpora:
+		a.corpora, cmd = a.corpora.Update(msg)
 	}
 	return a, cmd
 }
@@ -447,8 +460,10 @@ func (a *App) View() string {
 		body = a.chat.View()
 	case scrAbout:
 		body = a.about.View()
+	case scrCorpora:
+		body = a.corpora.View()
 	}
-	if a.screen != scrCorpus && a.screen != scrResult {
+	if a.screen != scrCorpus && a.screen != scrCorpora && a.screen != scrResult {
 		body = lipgloss.NewStyle().Padding(0, bodyPadX).Render(body)
 	}
 	body = lipgloss.NewStyle().Height(a.bodyHeight()).MaxHeight(a.bodyHeight()).Render(body)
@@ -485,6 +500,8 @@ func (a *App) currentHelp() string {
 		return a.chat.Help()
 	case scrAbout:
 		return a.about.Help()
+	case scrCorpora:
+		return a.corpora.Help()
 	}
 	return ""
 }

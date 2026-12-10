@@ -234,3 +234,46 @@ func (c *Client) CorpusInfo(ctx context.Context, corpusID, lang string) (corp.Ov
 	}
 	return resp.Corpus.Data, nil
 }
+
+// CorpusDetail is a corpus overview along with parts of its MQuery configuration
+type CorpusDetail struct {
+	Info corp.Overview
+	// DefaultAttrs are the positional attributes configured for the corpus
+	// in MQuery (i.e. those returned by /concordance along with `word`)
+	DefaultAttrs []string
+	// TextProperties maps universal text properties to structural
+	// attributes (sorted by the property ID)
+	TextProperties []TextProperty
+}
+
+// CorpusDetail returns /info/:corpusId with the corpus configuration attached
+func (c *Client) CorpusDetail(ctx context.Context, corpusID, lang string) (*CorpusDetail, error) {
+	args := url.Values{"attachConf": {"1"}}
+	if lang != "" {
+		args.Set("lang", lang)
+	}
+	var resp struct {
+		Corpus struct {
+			Data corp.Overview `json:"data"`
+		} `json:"corpus"`
+		Conf struct {
+			PosAttrs []struct {
+				Name string `json:"name"`
+			} `json:"posAttrs"`
+			TextProperties textPropertiesConf `json:"textProperties"`
+		} `json:"conf"`
+	}
+	if err := c.get(ctx, &resp, args, "info", corpusID); err != nil {
+		return nil, err
+	}
+	ans := &CorpusDetail{
+		Info:           resp.Corpus.Data,
+		TextProperties: resp.Conf.TextProperties.list(),
+	}
+	for _, a := range resp.Conf.PosAttrs {
+		if a.Name != "" {
+			ans.DefaultAttrs = append(ans.DefaultAttrs, a.Name)
+		}
+	}
+	return ans, nil
+}

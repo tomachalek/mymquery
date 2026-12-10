@@ -82,6 +82,9 @@ type Env struct {
 	wlMinFreq  int
 	wlMaxFreq  int // 0 = no limit
 	wlMaxItems int
+
+	// corpusDetails caches corpus info for the "Corpora" screen (corpus ID => info)
+	corpusDetails map[string]*api.CorpusDetail
 }
 
 func NewEnv(client *api.Client, lang string, pageSize, contextWidth int) *Env {
@@ -111,6 +114,7 @@ func NewEnv(client *api.Client, lang string, pageSize, contextWidth int) *Env {
 		wlSortBy:        api.WordListFreq,
 		wlMinFreq:       1,
 		wlMaxItems:      freqMaxItemsSteps[0],
+		corpusDetails:   make(map[string]*api.CorpusDetail),
 	}
 }
 
@@ -150,6 +154,8 @@ type Feature struct {
 	// Chat marks the AI chat (which has its own screen instead of
 	// the query + result views)
 	Chat bool
+	// CorpusInfo marks the corpus browser (which has its own screen)
+	CorpusInfo bool
 }
 
 // searchTarget is a corpus queries run in, optionally restricted
@@ -178,7 +184,7 @@ type collFilterable interface {
 }
 
 func (f Feature) Implemented() bool {
-	return f.NewView != nil || f.Chat
+	return f.NewView != nil || f.Chat || f.CorpusInfo
 }
 
 const (
@@ -234,6 +240,12 @@ func DefaultFeatures() []Feature {
 			InputPlaceholder: "e.g. .*ing",
 			QueryType:        queryTypeRegexp,
 			NewView:          newWordListView,
+		},
+		{
+			ID:          "corpora",
+			Title:       "Corpora",
+			Description: "browse available corpora: size, attributes, structures, text types",
+			CorpusInfo:  true,
 		},
 		{
 			ID:          "chat",

@@ -119,7 +119,7 @@ func TestWordListMaxItemsCap(t *testing.T) {
 func TestFeaturesWordListBeforeChat(t *testing.T) {
 	fs := DefaultFeatures()
 	n := len(fs)
-	if fs[n-1].ID != "chat" || fs[n-2].ID != "wordlist" {
-		t.Errorf("unexpected feature order: %s, %s", fs[n-2].ID, fs[n-1].ID)
+	if fs[n-1].ID != "chat" || fs[n-2].ID != "corpora" || fs[n-3].ID != "wordlist" {
+		t.Errorf("unexpected feature order: %s, %s, %s", fs[n-3].ID, fs[n-2].ID, fs[n-1].ID)
 	}
 }

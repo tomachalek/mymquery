@@ -93,3 +93,58 @@ func TestConcordanceArgsShowMarkup(t *testing.T) {
 		t.Errorf("unexpected showMarkup %q", v.Get("showMarkup"))
 	}
 }
+
+func TestCorpusDetail(t *testing.T) {
+	var gotQuery string
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/info/syn2020", func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Write([]byte(`{
+			"corpus": {"data": {
+				"corpname": "syn2020", "size": 1234567,
+				"attrList": [{"name": "word", "size": 100}, {"name": "lemma", "size": 50}],
+				"structList": [{"name": "doc", "size": 10}]
+			}},
+			"conf": {
+				"posAttrs": [{"name": "lemma"}, {"name": "tag"}],
+				"textProperties": {
+					"publication-year": {"name": "doc.pubyear"},
+					"author": {"name": "doc.author", "isInOverview": true},
+					"medium": {"name": ""}
+				}
+			}
+		}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL+"/api", nil, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := c.CorpusDetail(context.Background(), "syn2020", "cs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotQuery != "attachConf=1&lang=cs" {
+		t.Errorf("unexpected query %q", gotQuery)
+	}
+	if d.Info.Size != 1234567 || len(d.Info.AttrList) != 2 || len(d.Info.StructList) != 1 {
+		t.Errorf("unexpected info %+v", d.Info)
+	}
+	if len(d.DefaultAttrs) != 2 || d.DefaultAttrs[0] != "lemma" || d.DefaultAttrs[1] != "tag" {
+		t.Errorf("unexpected default attrs %v", d.DefaultAttrs)
+	}
+	want := []TextProperty{
+		{ID: "author", Attr: "doc.author", IsInOverview: true},
+		{ID: "publication-year", Attr: "doc.pubyear"},
+	}
+	if len(d.TextProperties) != len(want) {
+		t.Fatalf("unexpected text properties %v", d.TextProperties)
+	}
+	for i := range want {
+		if d.TextProperties[i] != want[i] {
+			t.Errorf("text property %d: got %+v, want %+v", i, d.TextProperties[i], want[i])
+		}
+	}
+}
